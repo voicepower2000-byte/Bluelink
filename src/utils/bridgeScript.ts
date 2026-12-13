@@ -256,7 +256,7 @@ async def control_worker(queue: asyncio.Queue) -> None:
         try:
             if data is None:
                 return
-            handle_control_message(data)
+            await asyncio.to_thread(handle_control_message, data)
         except Exception as exc:
             print(f"Control execution error: {exc}", flush=True)
         finally:

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Keyboard,
   Loader2,
@@ -111,9 +113,9 @@ export function RemoteViewer({
   const nativeInputRef = useRef<HTMLInputElement>(null);
 
   const [pointerPos, setPointerPos] = useState({ x: 50, y: 50 });
-  const [lastCommandLabel, setLastCommandLabel] = useState<string | null>(null);
   const [nativeText, setNativeText] = useState('');
   const [isToolbarCollapsed, setIsToolbarCollapsed] = useState(false);
+  const [isQuickActionsCollapsed, setIsQuickActionsCollapsed] = useState(false);
   const [viewportBox, setViewportBox] = useState<{
     height: number;
     offsetTop: number;
@@ -480,7 +482,6 @@ export function RemoteViewer({
           ? { type: 'mouse_click', button: 'right', x: coords.x, y: coords.y }
           : { type: 'mouse_click', button: 'right' },
       );
-      setLastCommandLabel(t.viewer.rightClick);
       return;
     }
 
@@ -546,18 +547,15 @@ export function RemoteViewer({
     } else {
       safeSendControl({ type: 'mouse_click', button: 'right' });
     }
-    setLastCommandLabel(t.viewer.rightClick);
   };
 
   const handleScrollAction = (direction: 'up' | 'down') => {
     const deltaY = direction === 'up' ? 240 : -240;
     safeSendControl({ type: 'mouse_scroll', deltaY });
-    setLastCommandLabel(direction === 'up' ? t.viewer.scrollUp : t.viewer.scrollDown);
   };
 
-  const handleVirtualKeyPress = (displayLabel: string, wireKey: string) => {
+  const handleVirtualKeyPress = (wireKey: string) => {
     safeSendControl({ type: 'key_press', key: wireKey });
-    setLastCommandLabel(displayLabel);
     if (isKeyboardOpenRef.current) {
       nativeInputRef.current?.focus({ preventScroll: true });
     }
@@ -567,7 +565,6 @@ export function RemoteViewer({
     if (e.key === 'Backspace' && e.currentTarget.value.length === 0) {
       e.preventDefault();
       safeSendControl({ type: 'key_press', key: 'backspace' });
-      setLastCommandLabel(t.viewer.virtualKeys.backspace);
     }
   };
 
@@ -575,7 +572,6 @@ export function RemoteViewer({
     e.preventDefault();
     if (nativeText.length > 0) {
       safeSendControl({ type: 'text_input', text: nativeText });
-      setLastCommandLabel(nativeText);
       setNativeText('');
     }
     nativeInputRef.current?.focus({ preventScroll: true });
@@ -604,18 +600,18 @@ export function RemoteViewer({
       }`}
     >
       {!isToolbarCollapsed && !isKeyboardOpen && (
-        <div className="bg-[#0F172A] border-b border-slate-800 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#1E3A8A] flex items-center justify-center shrink-0">
-              <Monitor className="w-4 h-4 text-sky-300" aria-hidden="true" />
+        <div className="bg-[#0F172A] border-b border-slate-800 px-2 sm:px-3 py-1 flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-6 h-6 rounded-md bg-[#1E3A8A] flex items-center justify-center shrink-0">
+              <Monitor className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
             </div>
-            <div className="min-w-0">
-              <p className="text-xs text-slate-400 truncate">
+            <div className="min-w-0 flex items-center gap-1.5">
+              <p className="hidden sm:block text-[11px] text-slate-400 truncate">
                 {t.viewer.connectedToLabel}
               </p>
               <p
                 dir="ltr"
-                className="text-sm font-mono-tabular font-semibold text-white truncate"
+                className="text-xs font-mono-tabular font-semibold text-white truncate"
               >
                 {formatSessionId(partnerId)}
               </p>
@@ -624,22 +620,22 @@ export function RemoteViewer({
             {!dataChannelOpen && (
               <div
                 role="status"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-950/80 border border-amber-500/40 px-2.5 py-1 text-xs font-medium text-amber-200 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 rounded-md bg-amber-950/80 border border-amber-500/40 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 whitespace-nowrap shrink-0"
               >
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" aria-hidden="true" />
                 <span>{t.viewer.controlChannelDisconnected}</span>
               </div>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {zoom > 1 && (
               <button
                 type="button"
                 onClick={handleResetZoom}
-                className="min-h-[44px] px-3 rounded-xl bg-[#1E3A8A]/80 hover:bg-[#1E3A8A] border border-[#3B82F6]/50 text-sky-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[28px] px-2 rounded-lg bg-[#1E3A8A]/80 hover:bg-[#1E3A8A] border border-[#3B82F6]/50 text-sky-100 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
                 <span>{t.viewer.resetZoom}</span>
               </button>
             )}
@@ -651,30 +647,30 @@ export function RemoteViewer({
                   ? t.viewer.inputModeMouse
                   : t.viewer.inputModeTouchpad
               }
-              className="inline-flex items-center bg-slate-900 border border-slate-700 rounded-xl p-1"
+              className="inline-flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5"
             >
               <button
                 type="button"
                 onClick={() => onToggleInputMode('mouse')}
-                className={`min-h-[36px] px-2.5 sm:px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[24px] px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   inputMode === 'mouse'
                     ? 'bg-[#2563EB] text-white'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
-                <MousePointer className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <MousePointer className="w-3 h-3 shrink-0" aria-hidden="true" />
                 <span className="hidden sm:inline">{t.viewer.inputModeMouse}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onToggleInputMode('touchpad')}
-                className={`min-h-[36px] px-2.5 sm:px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[24px] px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   inputMode === 'touchpad'
                     ? 'bg-[#2563EB] text-white'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
-                <Touchpad className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <Touchpad className="w-3 h-3 shrink-0" aria-hidden="true" />
                 <span className="hidden sm:inline">{t.viewer.inputModeTouchpad}</span>
               </button>
             </div>
@@ -684,13 +680,13 @@ export function RemoteViewer({
               onMouseDown={(e) => e.preventDefault()}
               onClick={handleKeyboardToggleClick}
               aria-pressed={isKeyboardOpen}
-              className={`min-h-[44px] px-3 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[28px] px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isKeyboardOpen
                   ? 'bg-[#2563EB] border-[#3B82F6] text-white'
                   : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
               }`}
             >
-              <Keyboard className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <Keyboard className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden md:inline">{t.viewer.keyboardToggle}</span>
             </button>
 
@@ -699,16 +695,16 @@ export function RemoteViewer({
               onClick={handleToggleFullscreen}
               aria-label={isFullscreen ? t.viewer.fullscreenExit : t.viewer.fullscreenEnter}
               title={isFullscreen ? t.viewer.fullscreenExit : t.viewer.fullscreenEnter}
-              className="min-h-[44px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[28px] px-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {isFullscreen ? (
                 <>
-                  <Minimize2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <Minimize2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span className="hidden md:inline">{t.viewer.fullscreenExit}</span>
                 </>
               ) : (
                 <>
-                  <Maximize2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <Maximize2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span className="hidden md:inline">{t.viewer.fullscreenEnter}</span>
                 </>
               )}
@@ -724,22 +720,110 @@ export function RemoteViewer({
               }}
               aria-label={t.viewer.collapseToolbar}
               title={t.viewer.collapseToolbar}
-              className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[28px] min-w-[28px] px-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-medium inline-flex items-center justify-center transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ChevronUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             </button>
 
             <button
               type="button"
               onClick={onDisconnect}
-              className="min-h-[44px] px-3.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[28px] px-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <PhoneOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <PhoneOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>{t.viewer.disconnect}</span>
             </button>
           </div>
         </div>
       )}
+
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerUp={(e) => e.stopPropagation()}
+        onPointerMove={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        onClick={() => {
+          if (isKeyboardOpenRef.current) {
+            nativeInputRef.current?.focus({ preventScroll: true });
+          }
+        }}
+        className={
+          !isToolbarCollapsed && isKeyboardOpen
+            ? 'shrink-0 w-full bg-slate-950 border-b border-slate-700 px-2.5 sm:px-3 py-2 z-30'
+            : 'opacity-0 w-px h-px overflow-hidden absolute top-0 start-0 -z-10'
+        }
+      >
+        <div className="max-w-2xl mx-auto space-y-1.5">
+          <div className="flex items-center justify-between gap-1.5">
+            <div dir="ltr" className="flex items-center gap-1 flex-wrap">
+              {[
+                { label: t.viewer.virtualKeys.esc, wire: 'escape' },
+                { label: t.viewer.virtualKeys.tab, wire: 'tab' },
+                { label: t.viewer.virtualKeys.ctrl, wire: 'ctrl' },
+                { label: t.viewer.virtualKeys.alt, wire: 'alt' },
+                { label: t.viewer.virtualKeys.backspace, wire: 'backspace' },
+                { label: t.viewer.virtualKeys.enter, wire: 'enter' },
+              ].map((item) => (
+                <button
+                  key={item.wire}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleVirtualKeyPress(item.wire);
+                  }}
+                  className="min-h-[28px] px-2 rounded-md bg-slate-800 hover:bg-[#1E3A8A] active:bg-[#2563EB] border border-slate-700 text-[11px] font-mono-tabular font-medium text-slate-200 transition-colors cursor-pointer"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.stopPropagation();
+                closeKeyboard();
+              }}
+              aria-label={t.viewer.keyboardClose}
+              className="min-h-[28px] px-2 rounded-md text-[11px] text-slate-300 hover:text-white hover:bg-slate-800 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{t.viewer.keyboardClose}</span>
+            </button>
+          </div>
+
+          <form
+            onSubmit={handleNativeFormSubmit}
+            className="flex items-center gap-1.5"
+          >
+            <input
+              ref={nativeInputRef}
+              type="text"
+              value={nativeText}
+              onChange={(e) => setNativeText(e.target.value)}
+              onKeyDown={handleNativeInputKeyDown}
+              autoComplete="off"
+              autoCapitalize="none"
+              enterKeyHint="send"
+              placeholder={t.viewer.nativeTextPlaceholder}
+              className="flex-1 min-w-0 min-h-[36px] px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-base sm:text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/25"
+            />
+            <button
+              type="submit"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => e.stopPropagation()}
+              disabled={nativeText.length === 0}
+              aria-label={t.viewer.nativeTextSend}
+              title={t.viewer.nativeTextSend}
+              className="min-h-[36px] min-w-[40px] px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
+            </button>
+          </form>
+        </div>
+      </div>
 
       <div
         ref={stageRef}
@@ -795,64 +879,70 @@ export function RemoteViewer({
             </button>
           </div>
         ) : (
-          <>
-            <div className="absolute bottom-3 start-3 z-20 pointer-events-none flex items-center gap-2 rounded-lg bg-[#0F172A]/80 border border-slate-700/80 px-2.5 py-1 text-[11px] text-slate-200 backdrop-blur-sm">
-              <span>{inputMode === 'mouse' ? t.viewer.mouseHint : t.viewer.touchpadHint}</span>
-              {zoom > 1 && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono-tabular text-sky-300">
-                    {zoom.toFixed(1)}x
-                  </span>
-                </>
-              )}
-              {lastCommandLabel && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono-tabular text-sky-300 max-w-[120px] truncate">
-                    {t.viewer.lastKeyPressed}: {lastCommandLabel}
-                  </span>
-                </>
-              )}
-            </div>
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+            className="absolute bottom-2 end-2 z-30 flex items-center gap-0.5 rounded-lg bg-[#0F172A]/90 border border-slate-700/90 p-0.5 backdrop-blur-sm shadow-lg"
+          >
+            {!isQuickActionsCollapsed && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleRightClickAction}
+                  aria-label={t.viewer.rightClick}
+                  title={t.viewer.rightClick}
+                  className="min-h-[26px] px-1.5 rounded-md bg-slate-800/90 hover:bg-[#1E3A8A] active:bg-[#2563EB] text-[10px] font-medium text-slate-100 inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <MousePointerClick className="w-3 h-3 text-sky-300 shrink-0" aria-hidden="true" />
+                  <span>{t.viewer.rightClick}</span>
+                </button>
 
-            <div
-              onPointerDown={(e) => e.stopPropagation()}
-              onPointerUp={(e) => e.stopPropagation()}
-              className="absolute bottom-3 end-3 z-30 flex items-center gap-1.5 rounded-xl bg-[#0F172A]/90 border border-slate-700/90 p-1 backdrop-blur-sm shadow-lg"
+                <button
+                  type="button"
+                  onClick={() => handleScrollAction('up')}
+                  aria-label={t.viewer.scrollUp}
+                  title={t.viewer.scrollUp}
+                  className="min-h-[26px] min-w-[26px] rounded-md bg-slate-800/90 hover:bg-[#1E3A8A] active:bg-[#2563EB] text-slate-100 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                >
+                  <ChevronUp className="w-3 h-3" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleScrollAction('down')}
+                  aria-label={t.viewer.scrollDown}
+                  title={t.viewer.scrollDown}
+                  className="min-h-[26px] min-w-[26px] rounded-md bg-slate-800/90 hover:bg-[#1E3A8A] active:bg-[#2563EB] text-slate-100 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                >
+                  <ChevronDown className="w-3 h-3" aria-hidden="true" />
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIsQuickActionsCollapsed((prev) => !prev)}
+              aria-label={
+                isQuickActionsCollapsed ? t.viewer.expandToolbar : t.viewer.collapseToolbar
+              }
+              title={
+                isQuickActionsCollapsed ? t.viewer.expandToolbar : t.viewer.collapseToolbar
+              }
+              className="min-h-[26px] min-w-[24px] rounded-md bg-slate-800/75 hover:bg-slate-700 text-slate-200 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
             >
-              <button
-                type="button"
-                onClick={handleRightClickAction}
-                aria-label={t.viewer.rightClick}
-                title={t.viewer.rightClick}
-                className="min-h-[38px] px-2.5 rounded-lg bg-slate-800/90 hover:bg-[#1E3A8A] active:bg-[#2563EB] text-xs font-medium text-slate-100 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <MousePointerClick className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
-                <span>{t.viewer.rightClick}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleScrollAction('up')}
-                aria-label={t.viewer.scrollUp}
-                title={t.viewer.scrollUp}
-                className="min-h-[38px] min-w-[38px] rounded-lg bg-slate-800/90 hover:bg-[#1E3A8A] active:bg-[#2563EB] text-slate-100 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
-              >
-                <ChevronUp className="w-4 h-4" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleScrollAction('down')}
-                aria-label={t.viewer.scrollDown}
-                title={t.viewer.scrollDown}
-                className="min-h-[38px] min-w-[38px] rounded-lg bg-slate-800/90 hover:bg-[#1E3A8A] active:bg-[#2563EB] text-slate-100 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
-              >
-                <ChevronDown className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-          </>
+              {isQuickActionsCollapsed ? (
+                language === 'ar' ? (
+                  <ChevronRight className="w-3 h-3" aria-hidden="true" />
+                ) : (
+                  <ChevronLeft className="w-3 h-3" aria-hidden="true" />
+                )
+              ) : language === 'ar' ? (
+                <ChevronLeft className="w-3 h-3" aria-hidden="true" />
+              ) : (
+                <ChevronRight className="w-3 h-3" aria-hidden="true" />
+              )}
+            </button>
+          </div>
         )}
 
         <div
@@ -867,94 +957,6 @@ export function RemoteViewer({
           {inputMode === 'touchpad' && (
             <div className="w-6 h-6 rounded-full border-2 border-[#3B82F6] bg-[#3B82F6]/20" />
           )}
-        </div>
-      </div>
-
-      <div
-        onPointerDown={(e) => e.stopPropagation()}
-        onPointerUp={(e) => e.stopPropagation()}
-        onPointerMove={(e) => e.stopPropagation()}
-        onTouchStart={(e) => e.stopPropagation()}
-        onClick={() => {
-          if (isKeyboardOpenRef.current) {
-            nativeInputRef.current?.focus({ preventScroll: true });
-          }
-        }}
-        className={
-          !isToolbarCollapsed && isKeyboardOpen
-            ? 'shrink-0 w-full bg-slate-950 border-t border-slate-700 px-3 sm:px-4 py-2.5 z-20'
-            : 'opacity-0 w-px h-px overflow-hidden absolute bottom-0 start-0 -z-10'
-        }
-      >
-        <div className="max-w-2xl mx-auto space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div dir="ltr" className="flex items-center gap-1.5 flex-wrap">
-              {[
-                { label: t.viewer.virtualKeys.esc, wire: 'escape' },
-                { label: t.viewer.virtualKeys.tab, wire: 'tab' },
-                { label: t.viewer.virtualKeys.ctrl, wire: 'ctrl' },
-                { label: t.viewer.virtualKeys.alt, wire: 'alt' },
-                { label: t.viewer.virtualKeys.backspace, wire: 'backspace' },
-                { label: t.viewer.virtualKeys.enter, wire: 'enter' },
-              ].map((item) => (
-                <button
-                  key={item.wire}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleVirtualKeyPress(item.label, item.wire);
-                  }}
-                  className="min-h-[34px] px-2.5 rounded-lg bg-slate-800 hover:bg-[#1E3A8A] active:bg-[#2563EB] border border-slate-700 text-xs font-mono-tabular font-medium text-slate-200 transition-colors cursor-pointer"
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={(e) => {
-                e.stopPropagation();
-                closeKeyboard();
-              }}
-              aria-label={t.viewer.keyboardClose}
-              className="min-h-[34px] px-2.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-800 inline-flex items-center gap-1 shrink-0 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{t.viewer.keyboardClose}</span>
-            </button>
-          </div>
-
-          <form
-            onSubmit={handleNativeFormSubmit}
-            className="flex items-center gap-2"
-          >
-            <input
-              ref={nativeInputRef}
-              type="text"
-              value={nativeText}
-              onChange={(e) => setNativeText(e.target.value)}
-              onKeyDown={handleNativeInputKeyDown}
-              autoComplete="off"
-              autoCapitalize="none"
-              enterKeyHint="send"
-              placeholder={t.viewer.nativeTextPlaceholder}
-              className="flex-1 min-w-0 min-h-[40px] px-3 rounded-lg bg-slate-900 border border-slate-700 text-base sm:text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/25"
-            />
-            <button
-              type="submit"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={(e) => e.stopPropagation()}
-              disabled={nativeText.length === 0}
-              aria-label={t.viewer.nativeTextSend}
-              title={t.viewer.nativeTextSend}
-              className="min-h-[40px] min-w-[44px] px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-            >
-              <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
-            </button>
-          </form>
         </div>
       </div>
     </section>
