@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BridgeStatus, ControlMessage } from '../types';
 
-const BRIDGE_WS_URL = 'ws://127.0.0.1:8765';
+const BRIDGE_URLS = ['ws://127.0.0.1:8765', 'ws://localhost:8765'] as const;
 
 export interface UseLocalBridgeReturn {
   bridgeStatus: BridgeStatus;
@@ -34,43 +34,67 @@ export function useLocalBridge(enabled: boolean): UseLocalBridgeReturn {
     wsRef.current = null;
   }, []);
 
-  const connect = useCallback(() => {
-    if (!enabled || typeof window === 'undefined' || typeof WebSocket === 'undefined') {
-      return;
-    }
-
-    closeSocket();
-
-    try {
-      const ws = new WebSocket(BRIDGE_WS_URL);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        if (!mountedRef.current || wsRef.current !== ws) return;
-        setBridgeStatus('connected');
-      };
-
-      ws.onclose = () => {
-        if (!mountedRef.current || wsRef.current !== ws) return;
-        wsRef.current = null;
-        setBridgeStatus('disconnected');
-      };
-
-      ws.onerror = () => {
-        if (!mountedRef.current || wsRef.current !== ws) return;
-        setBridgeStatus('disconnected');
-      };
-    } catch {
-      if (mountedRef.current) {
-        setBridgeStatus('disconnected');
+  const connectWithFallback = useCallback(
+    (urlIndex = 0) => {
+      if (!enabled || typeof window === 'undefined' || typeof WebSocket === 'undefined') {
+        return;
       }
-    }
-  }, [closeSocket, enabled]);
+
+      const targetUrl = BRIDGE_URLS[urlIndex];
+      if (!targetUrl) {
+        if (mountedRef.current) {
+          setBridgeStatus('disconnected');
+        }
+        return;
+      }
+
+      closeSocket();
+
+      try {
+        const ws = new WebSocket(targetUrl);
+        wsRef.current = ws;
+        let didOpen = false;
+        let fellBack = false;
+
+        const tryNextUrl = () => {
+          if (fellBack || !mountedRef.current || wsRef.current !== ws) return;
+          if (!didOpen && urlIndex + 1 < BRIDGE_URLS.length) {
+            fellBack = true;
+            connectWithFallback(urlIndex + 1);
+            return;
+          }
+          wsRef.current = null;
+          setBridgeStatus('disconnected');
+        };
+
+        ws.onopen = () => {
+          if (!mountedRef.current || wsRef.current !== ws) return;
+          didOpen = true;
+          setBridgeStatus('connected');
+        };
+
+        ws.onclose = () => {
+          tryNextUrl();
+        };
+
+        ws.onerror = () => {
+          tryNextUrl();
+        };
+      } catch {
+        if (urlIndex + 1 < BRIDGE_URLS.length) {
+          connectWithFallback(urlIndex + 1);
+        } else if (mountedRef.current) {
+          setBridgeStatus('disconnected');
+        }
+      }
+    },
+    [closeSocket, enabled],
+  );
 
   useEffect(() => {
     mountedRef.current = true;
     if (enabled) {
-      connect();
+      connectWithFallback(0);
     } else {
       closeSocket();
       setBridgeStatus('disconnected');
@@ -80,11 +104,11 @@ export function useLocalBridge(enabled: boolean): UseLocalBridgeReturn {
       mountedRef.current = false;
       closeSocket();
     };
-  }, [closeSocket, connect, enabled]);
+  }, [closeSocket, connectWithFallback, enabled]);
 
   const reconnectBridge = useCallback(() => {
-    connect();
-  }, [connect]);
+    connectWithFallback(0);
+  }, [connectWithFallback]);
 
   const forwardToBridge = useCallback((msg: ControlMessage) => {
     const ws = wsRef.current;

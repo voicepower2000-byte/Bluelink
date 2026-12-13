@@ -50,6 +50,7 @@ export function ClientPanel({
         language={language}
         partnerId={clientState.partnerId}
         remoteStream={remoteStream}
+        dataChannelOpen={clientState.dataChannelOpen}
         inputMode={clientState.inputMode}
         isKeyboardOpen={clientState.isKeyboardOpen}
         isFullscreen={clientState.isFullscreen}

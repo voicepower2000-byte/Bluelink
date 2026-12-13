@@ -50,6 +50,8 @@ export interface HostState {
   isStarting: boolean;
   hasConnectedClient: boolean;
   bridgeStatus: BridgeStatus;
+  receivedControlCount: number;
+  lastControlType: string | null;
   errorCode: RemoteErrorCode | null;
 }
 
@@ -58,6 +60,7 @@ export interface ClientState {
   partnerPin: string;
   isConnecting: boolean;
   isConnected: boolean;
+  dataChannelOpen: boolean;
   inputMode: InputMode;
   isKeyboardOpen: boolean;
   isFullscreen: boolean;

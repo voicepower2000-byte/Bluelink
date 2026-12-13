@@ -14,6 +14,7 @@ import asyncio
 import json
 import platform
 import subprocess
+import time
 import pyautogui
 import websockets
 
@@ -36,6 +37,17 @@ KEY_MAP = {
     "alt": "alt",
     "shift": "shift",
 }
+
+_last_move_log_ts = 0.0
+MOVE_LOG_INTERVAL_SEC = 0.5
+
+
+def log_move_throttled(message: str) -> None:
+    global _last_move_log_ts
+    now = time.monotonic()
+    if now - _last_move_log_ts >= MOVE_LOG_INTERVAL_SEC:
+        _last_move_log_ts = now
+        print(message, flush=True)
 
 
 def copy_to_clipboard(text: str) -> bool:
@@ -92,40 +104,46 @@ def handle_control_message(msg: dict) -> None:
     if msg_type == "mouse_move":
         x = max(0.0, min(1.0, float(msg["x"])))
         y = max(0.0, min(1.0, float(msg["y"])))
-        pyautogui.moveTo(int(round(x * screen_w)), int(round(y * screen_h)))
+        px = int(round(x * screen_w))
+        py = int(round(y * screen_h))
+        pyautogui.moveTo(px, py)
+        log_move_throttled(f"[EXEC] mouse_move -> ({px}, {py})")
 
     elif msg_type == "mouse_move_rel":
         dx = int(round(float(msg["dx"])))
         dy = int(round(float(msg["dy"])))
         pyautogui.moveRel(dx, dy)
+        log_move_throttled(f"[EXEC] mouse_move_rel -> dx={dx}, dy={dy}")
 
     elif msg_type == "mouse_click":
         button = "right" if msg.get("button") == "right" else "left"
         if "x" in msg and "y" in msg and msg["x"] is not None and msg["y"] is not None:
             x = max(0.0, min(1.0, float(msg["x"])))
             y = max(0.0, min(1.0, float(msg["y"])))
-            pyautogui.click(
-                x=int(round(x * screen_w)),
-                y=int(round(y * screen_h)),
-                button=button,
-            )
+            px = int(round(x * screen_w))
+            py = int(round(y * screen_h))
+            pyautogui.click(x=px, y=py, button=button)
+            print(f"[EXEC] mouse_click ({button}) at ({px}, {py})", flush=True)
         else:
             pyautogui.click(button=button)
+            print(f"[EXEC] mouse_click ({button}) at cursor", flush=True)
 
     elif msg_type == "mouse_double_click":
         if "x" in msg and "y" in msg and msg["x"] is not None and msg["y"] is not None:
             x = max(0.0, min(1.0, float(msg["x"])))
             y = max(0.0, min(1.0, float(msg["y"])))
-            pyautogui.doubleClick(
-                x=int(round(x * screen_w)),
-                y=int(round(y * screen_h)),
-            )
+            px = int(round(x * screen_w))
+            py = int(round(y * screen_h))
+            pyautogui.doubleClick(x=px, y=py)
+            print(f"[EXEC] mouse_double_click at ({px}, {py})", flush=True)
         else:
             pyautogui.doubleClick()
+            print("[EXEC] mouse_double_click at cursor", flush=True)
 
     elif msg_type == "mouse_scroll":
         delta_y = int(round(float(msg["deltaY"])))
         pyautogui.scroll(delta_y)
+        print(f"[EXEC] mouse_scroll deltaY={delta_y}", flush=True)
 
     elif msg_type == "key_press":
         raw_key = str(msg.get("key", "")).strip()
@@ -133,14 +151,16 @@ def handle_control_message(msg: dict) -> None:
             return
         mapped = KEY_MAP.get(raw_key.lower(), raw_key.lower() if len(raw_key) == 1 else raw_key)
         pyautogui.press(mapped)
+        print(f"[EXEC] key_press -> {mapped}", flush=True)
 
     elif msg_type == "text_input":
         text = str(msg.get("text", ""))
         type_text_unicode(text)
+        print(f"[EXEC] text_input ({len(text)} chars)", flush=True)
 
 
 async def bridge_handler(websocket, *_args) -> None:
-    print("BlueLink browser host connected.")
+    print("BlueLink browser host connected.", flush=True)
     try:
         async for raw in websocket:
             try:
@@ -148,15 +168,15 @@ async def bridge_handler(websocket, *_args) -> None:
                 if isinstance(data, dict):
                     handle_control_message(data)
             except Exception as exc:
-                print(f"Ignored malformed event: {exc}")
+                print(f"Ignored malformed event: {exc}", flush=True)
     except websockets.exceptions.ConnectionClosed:
         pass
     finally:
-        print("BlueLink browser host disconnected.")
+        print("BlueLink browser host disconnected.", flush=True)
 
 
 async def main() -> None:
-    print(f"BlueLink Local Bridge listening on ws://{HOST}:{PORT}")
+    print(f"BlueLink Local Bridge listening on ws://{HOST}:{PORT}", flush=True)
     async with websockets.serve(bridge_handler, HOST, PORT):
         await asyncio.Future()
 

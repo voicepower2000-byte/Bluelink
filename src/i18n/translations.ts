@@ -48,6 +48,8 @@ export interface TranslationDictionary {
     bridgeCommandLabel: string;
     bridgeCommandCopy: string;
     bridgeCommandCopied: string;
+    receivedControlsLabel: string;
+    lastControlLabel: string;
     checklistTitle: string;
     checklistItems: [string, string, string];
   };
@@ -85,6 +87,10 @@ export interface TranslationDictionary {
     lastKeyPressed: string;
     nativeTextPlaceholder: string;
     nativeTextSend: string;
+    resetZoom: string;
+    collapseToolbar: string;
+    expandToolbar: string;
+    controlChannelDisconnected: string;
     virtualKeys: {
       esc: string;
       tab: string;
@@ -151,6 +157,8 @@ export const translations: Record<Language, TranslationDictionary> = {
       bridgeCommandLabel: 'أمر التشغيل السريع في الطرفية:',
       bridgeCommandCopy: 'نسخ الأمر',
       bridgeCommandCopied: 'تم النسخ',
+      receivedControlsLabel: 'الأوامر المستلمة',
+      lastControlLabel: 'آخر أمر',
       checklistTitle: 'كيف تبدأ الاستضافة؟',
       checklistItems: [
         'نزّل وشغّل سكريبت الجسر المحلي على حاسوبك لتفعيل التحكم الفعلي بالماوس ولوحة المفاتيح.',
@@ -197,6 +205,10 @@ export const translations: Record<Language, TranslationDictionary> = {
       lastKeyPressed: 'آخر أمر',
       nativeTextPlaceholder: 'اكتب نصاً بالعربية أو الإنجليزية عبر لوحة هاتفك...',
       nativeTextSend: 'إرسال النص',
+      resetZoom: 'إعادة التكبير (1x)',
+      collapseToolbar: 'إخفاء الأزرار',
+      expandToolbar: 'إظهار الأزرار',
+      controlChannelDisconnected: 'قناة التحكم مفصولة',
       virtualKeys: {
         esc: 'Esc',
         tab: 'Tab',
@@ -282,6 +294,8 @@ export const translations: Record<Language, TranslationDictionary> = {
       bridgeCommandLabel: 'Quick terminal command:',
       bridgeCommandCopy: 'Copy',
       bridgeCommandCopied: 'Copied',
+      receivedControlsLabel: 'Received commands',
+      lastControlLabel: 'Last event',
       checklistTitle: 'Before You Start',
       checklistItems: [
         'Download and run the Local Bridge script on your laptop to enable OS mouse & keyboard control.',
@@ -328,6 +342,10 @@ export const translations: Record<Language, TranslationDictionary> = {
       lastKeyPressed: 'Last input',
       nativeTextPlaceholder: 'Type Arabic or English text using your phone keyboard...',
       nativeTextSend: 'Send Text',
+      resetZoom: 'Reset Zoom (1x)',
+      collapseToolbar: 'Hide Controls',
+      expandToolbar: 'Show Controls',
+      controlChannelDisconnected: 'Control channel disconnected',
       virtualKeys: {
         esc: 'Esc',
         tab: 'Tab',

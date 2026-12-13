@@ -105,9 +105,12 @@ export interface UseRemoteSessionReturn {
   isStartingHost: boolean;
   isHosting: boolean;
   hasConnectedClient: boolean;
+  receivedControlCount: number;
+  lastControlType: string | null;
   hostErrorCode: RemoteErrorCode | null;
   isConnectingClient: boolean;
   isConnectedClient: boolean;
+  dataChannelOpen: boolean;
   clientErrorCode: RemoteErrorCode | null;
   startHosting: (sessionId: string, pin: string) => Promise<void>;
   stopHosting: () => void;
@@ -128,10 +131,13 @@ export function useRemoteSession(
   const [isStartingHost, setIsStartingHost] = useState(false);
   const [isHosting, setIsHosting] = useState(false);
   const [hasConnectedClient, setHasConnectedClient] = useState(false);
+  const [receivedControlCount, setReceivedControlCount] = useState(0);
+  const [lastControlType, setLastControlType] = useState<string | null>(null);
   const [hostErrorCode, setHostErrorCode] = useState<RemoteErrorCode | null>(null);
 
   const [isConnectingClient, setIsConnectingClient] = useState(false);
   const [isConnectedClient, setIsConnectedClient] = useState(false);
+  const [dataChannelOpen, setDataChannelOpen] = useState(false);
   const [clientErrorCode, setClientErrorCode] = useState<RemoteErrorCode | null>(null);
 
   const hostPinRef = useRef(currentHostPin);
@@ -192,6 +198,8 @@ export function useRemoteSession(
     setIsStartingHost(false);
     setIsHosting(false);
     setHasConnectedClient(false);
+    setReceivedControlCount(0);
+    setLastControlType(null);
   }, [stopMediaStream]);
 
   const cleanupClientResources = useCallback(() => {
@@ -213,6 +221,7 @@ export function useRemoteSession(
     stopMediaStream(remoteStreamRef.current);
     remoteStreamRef.current = null;
     setRemoteStream(null);
+    setDataChannelOpen(false);
     setIsConnectingClient(false);
     setIsConnectedClient(false);
   }, [clearClientTimeout, stopMediaStream]);
@@ -373,6 +382,8 @@ export function useRemoteSession(
             rawData.type !== 'auth_ok' &&
             rawData.type !== 'auth_error'
           ) {
+            setReceivedControlCount((prev) => prev + 1);
+            setLastControlType(rawData.type);
             onControlMessageRef.current?.(rawData);
           }
         });
@@ -416,6 +427,7 @@ export function useRemoteSession(
 
       const targetPeerId = buildNamespacedPeerId(partnerId);
       setClientErrorCode(null);
+      setDataChannelOpen(false);
       setIsConnectingClient(true);
 
       const peer = new Peer({
@@ -449,6 +461,7 @@ export function useRemoteSession(
 
         conn.on('open', () => {
           if (clientPeerRef.current !== peer) return;
+          setDataChannelOpen(true);
           conn.send({ type: 'auth', password });
         });
 
@@ -460,17 +473,18 @@ export function useRemoteSession(
         });
 
         conn.on('error', () => {
+          if (clientPeerRef.current !== peer) return;
+          setDataChannelOpen(false);
           if (!clientConnectedRef.current) {
             failAndCleanup('peerError');
           }
         });
 
         conn.on('close', () => {
+          if (clientPeerRef.current !== peer) return;
+          setDataChannelOpen(false);
           if (intentionalCloseRef.current || settledError) return;
-          if (clientConnectedRef.current) {
-            cleanupClientResources();
-            setClientErrorCode('hostDisconnected');
-          } else {
+          if (!clientConnectedRef.current) {
             failAndCleanup('peerUnavailable');
           }
         });
@@ -491,6 +505,7 @@ export function useRemoteSession(
           clientConnectedRef.current = true;
           remoteStreamRef.current = stream;
           setRemoteStream(stream);
+          setDataChannelOpen(Boolean(clientDataConnRef.current?.open));
           setIsConnectingClient(false);
           setIsConnectedClient(true);
           setClientErrorCode(null);
@@ -551,9 +566,12 @@ export function useRemoteSession(
     isStartingHost,
     isHosting,
     hasConnectedClient,
+    receivedControlCount,
+    lastControlType,
     hostErrorCode,
     isConnectingClient,
     isConnectedClient,
+    dataChannelOpen,
     clientErrorCode,
     startHosting,
     stopHosting,
