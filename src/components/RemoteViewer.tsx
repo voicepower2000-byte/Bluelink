@@ -113,12 +113,15 @@ export function RemoteViewer({
   const [lastCommandLabel, setLastCommandLabel] = useState<string | null>(null);
   const [nativeText, setNativeText] = useState('');
   const [isToolbarCollapsed, setIsToolbarCollapsed] = useState(false);
+  const [viewportBox, setViewportBox] = useState<{
+    height: number;
+    offsetTop: number;
+  } | null>(null);
 
   const prevValueRef = useRef<string>('');
   const isComposingRef = useRef<boolean>(false);
   const isKeyboardOpenRef = useRef<boolean>(isKeyboardOpen);
   isKeyboardOpenRef.current = isKeyboardOpen;
-  const suppressBlurUntilRef = useRef<number>(0);
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -188,7 +191,35 @@ export function RemoteViewer({
       prevValueRef.current = '';
       isComposingRef.current = false;
       setNativeText('');
+      setViewportBox(null);
+      return;
     }
+
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      if (vv) {
+        setViewportBox({
+          height: Math.round(vv.height),
+          offsetTop: Math.round(vv.offsetTop),
+        });
+      } else {
+        setViewportBox({
+          height: Math.round(window.innerHeight),
+          offsetTop: 0,
+        });
+      }
+    };
+
+    syncViewport();
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+
+    return () => {
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+    };
   }, [isKeyboardOpen]);
 
   useEffect(() => {
@@ -270,17 +301,12 @@ export function RemoteViewer({
       closeKeyboard();
     } else {
       isKeyboardOpenRef.current = true;
-      suppressBlurUntilRef.current = performance.now() + 250;
       onToggleKeyboard();
       nativeInputRef.current?.focus({ preventScroll: true });
     }
   };
 
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isKeyboardOpenRef.current) {
-      closeKeyboard();
-    }
-
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activePointersRef.current.size >= 2) {
@@ -635,29 +661,29 @@ export function RemoteViewer({
     prevValueRef.current = '';
   };
 
-  const handleNativeInputBlur = () => {
-    if (performance.now() < suppressBlurUntilRef.current) {
-      if (isKeyboardOpenRef.current) {
-        window.requestAnimationFrame(() => {
-          nativeInputRef.current?.focus({ preventScroll: true });
-        });
-      }
-      return;
-    }
-    if (isKeyboardOpenRef.current) {
-      closeKeyboard();
-    }
-  };
+  const sectionStyle: React.CSSProperties | undefined =
+    isKeyboardOpen && viewportBox
+      ? isFullscreen
+        ? {
+            top: `${viewportBox.offsetTop}px`,
+            height: `${viewportBox.height}px`,
+            bottom: 'auto',
+          }
+        : {
+            height: `${viewportBox.height}px`,
+          }
+      : undefined;
 
   return (
     <section
       ref={containerRef}
       aria-label={t.viewer.stageTitle}
+      style={sectionStyle}
       className={`flex flex-col bg-[#0F172A] border border-[#1E3A8A]/70 overflow-hidden shadow-lg ${
         isFullscreen ? 'fixed inset-0 z-50 rounded-none' : 'relative rounded-2xl'
       }`}
     >
-      {!isToolbarCollapsed && (
+      {!isToolbarCollapsed && !isKeyboardOpen && (
         <div className="bg-[#0F172A] border-b border-slate-800 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-[#1E3A8A] flex items-center justify-center shrink-0">
@@ -736,9 +762,6 @@ export function RemoteViewer({
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
-              onPointerDown={() => {
-                suppressBlurUntilRef.current = performance.now() + 250;
-              }}
               onClick={handleKeyboardToggleClick}
               aria-pressed={isKeyboardOpen}
               className={`min-h-[44px] px-3 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -806,12 +829,10 @@ export function RemoteViewer({
         onPointerCancel={(e) => handleStagePointerEnd(e, true)}
         onContextMenu={(e) => e.preventDefault()}
         onWheel={handleStageWheel}
-        className={`relative flex-1 bg-black select-none touch-none overflow-hidden flex items-center justify-center ${
-          isFullscreen
-            ? 'min-h-0'
-            : isKeyboardOpen
-              ? 'aspect-video min-h-[340px] sm:min-h-[440px]'
-              : 'aspect-video min-h-[280px] sm:min-h-[440px]'
+        className={`relative flex-1 min-h-0 bg-black select-none touch-none overflow-hidden flex items-center justify-center ${
+          !isFullscreen && !isKeyboardOpen
+            ? 'aspect-video min-h-[280px] sm:min-h-[440px]'
+            : ''
         } ${inputMode === 'touchpad' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'}`}
       >
         <div
@@ -934,11 +955,14 @@ export function RemoteViewer({
         onPointerUp={(e) => e.stopPropagation()}
         onPointerMove={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
+        onClick={() => {
+          if (isKeyboardOpenRef.current) {
+            nativeInputRef.current?.focus({ preventScroll: true });
+          }
+        }}
         className={
           !isToolbarCollapsed && isKeyboardOpen
-            ? `${
-                isFullscreen ? 'fixed' : 'absolute'
-              } bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-slate-700 px-3 sm:px-4 py-2.5 shadow-2xl`
+            ? 'shrink-0 w-full bg-slate-950 border-t border-slate-700 px-3 sm:px-4 py-2.5 z-20'
             : 'opacity-0 w-px h-px overflow-hidden absolute bottom-0 start-0 -z-10'
         }
       >
@@ -955,10 +979,10 @@ export function RemoteViewer({
                   key={item.wire}
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
-                  onPointerDown={() => {
-                    suppressBlurUntilRef.current = performance.now() + 250;
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleVirtualKeyPress(item.label, item.wire);
                   }}
-                  onClick={() => handleVirtualKeyPress(item.label, item.wire)}
                   className="min-h-[34px] px-2.5 rounded-lg bg-slate-800 hover:bg-[#1E3A8A] active:bg-[#2563EB] border border-slate-700 text-xs font-mono-tabular font-medium text-slate-200 transition-colors cursor-pointer"
                 >
                   {item.label}
@@ -969,7 +993,10 @@ export function RemoteViewer({
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={closeKeyboard}
+              onClick={(e) => {
+                e.stopPropagation();
+                closeKeyboard();
+              }}
               aria-label={t.viewer.keyboardClose}
               className="min-h-[34px] px-2.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-800 inline-flex items-center gap-1 shrink-0 cursor-pointer"
             >
@@ -987,7 +1014,6 @@ export function RemoteViewer({
               onCompositionStart={handleNativeCompositionStart}
               onCompositionEnd={handleNativeCompositionEnd}
               onKeyDown={handleNativeInputKeyDown}
-              onBlur={handleNativeInputBlur}
               autoComplete="off"
               autoCapitalize="none"
               enterKeyHint="enter"

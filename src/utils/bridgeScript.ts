@@ -11,6 +11,7 @@ Requirements:
 """
 
 import asyncio
+import ctypes
 import json
 import platform
 import subprocess
@@ -23,6 +24,59 @@ PORT = 8765
 
 pyautogui.PAUSE = 0
 pyautogui.FAILSAFE = False
+
+_IS_WINDOWS = platform.system() == "Windows"
+
+if _IS_WINDOWS:
+    from ctypes import wintypes
+
+    INPUT_KEYBOARD = 1
+    KEYEVENTF_KEYUP = 0x0002
+    KEYEVENTF_UNICODE = 0x0004
+    ULONG_PTR = ctypes.c_size_t
+
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [
+            ("dx", wintypes.LONG),
+            ("dy", wintypes.LONG),
+            ("mouseData", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ULONG_PTR),
+        ]
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [
+            ("wVk", wintypes.WORD),
+            ("wScan", wintypes.WORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ULONG_PTR),
+        ]
+
+    class HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [
+            ("uMsg", wintypes.DWORD),
+            ("wParamL", wintypes.WORD),
+            ("wParamH", wintypes.WORD),
+        ]
+
+    class INPUT_UNION(ctypes.Union):
+        _fields_ = [
+            ("mi", MOUSEINPUT),
+            ("ki", KEYBDINPUT),
+            ("hi", HARDWAREINPUT),
+        ]
+
+    class INPUT(ctypes.Structure):
+        _fields_ = [
+            ("type", wintypes.DWORD),
+            ("union", INPUT_UNION),
+        ]
+
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+    _user32.SendInput.restype = wintypes.UINT
 
 KEY_MAP = {
     "enter": "enter",
@@ -50,6 +104,43 @@ def log_move_throttled(message: str) -> None:
         print(message, flush=True)
 
 
+def send_unicode_windows(text: str) -> None:
+    encoded = text.encode("utf-16-le")
+    code_units = [
+        int.from_bytes(encoded[i : i + 2], "little")
+        for i in range(0, len(encoded), 2)
+    ]
+    if not code_units:
+        return
+
+    inputs = (INPUT * (len(code_units) * 2))()
+    idx = 0
+    for unit in code_units:
+        inputs[idx].type = INPUT_KEYBOARD
+        inputs[idx].union.ki = KEYBDINPUT(
+            wVk=0,
+            wScan=unit,
+            dwFlags=KEYEVENTF_UNICODE,
+            time=0,
+            dwExtraInfo=0,
+        )
+        idx += 1
+        inputs[idx].type = INPUT_KEYBOARD
+        inputs[idx].union.ki = KEYBDINPUT(
+            wVk=0,
+            wScan=unit,
+            dwFlags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+            time=0,
+            dwExtraInfo=0,
+        )
+        idx += 1
+
+    sent = _user32.SendInput(len(inputs), inputs, ctypes.sizeof(INPUT))
+    if sent != len(inputs):
+        err = ctypes.get_last_error()
+        print(f"[WARN] SendInput sent {sent}/{len(inputs)} events (err={err})", flush=True)
+
+
 def copy_to_clipboard(text: str) -> bool:
     system = platform.system()
     try:
@@ -69,9 +160,6 @@ def copy_to_clipboard(text: str) -> bool:
         if system == "Darwin":
             subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=True)
             return True
-        if system == "Windows":
-            subprocess.run(["clip"], input=text.encode("utf-16le"), check=True)
-            return True
         for cmd in (["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]):
             try:
                 subprocess.run(cmd, input=text.encode("utf-8"), check=True)
@@ -85,6 +173,9 @@ def copy_to_clipboard(text: str) -> bool:
 
 def type_text_unicode(text: str) -> None:
     if not text:
+        return
+    if _IS_WINDOWS:
+        send_unicode_windows(text)
         return
     if text.isascii():
         pyautogui.write(text, interval=0.01)
@@ -160,19 +251,36 @@ def handle_control_message(msg: dict) -> None:
         print(f"[EXEC] text_input ({len(text)} chars)", flush=True)
 
 
+async def control_worker(queue: asyncio.Queue) -> None:
+    while True:
+        data = await queue.get()
+        try:
+            if data is None:
+                return
+            handle_control_message(data)
+        except Exception as exc:
+            print(f"Control execution error: {exc}", flush=True)
+        finally:
+            queue.task_done()
+
+
 async def bridge_handler(websocket, *_args) -> None:
     print("BlueLink browser host connected.", flush=True)
+    queue: asyncio.Queue = asyncio.Queue()
+    worker = asyncio.create_task(control_worker(queue))
     try:
         async for raw in websocket:
             try:
                 data = json.loads(raw)
                 if isinstance(data, dict):
-                    handle_control_message(data)
+                    await queue.put(data)
             except Exception as exc:
                 print(f"Ignored malformed event: {exc}", flush=True)
     except websockets.exceptions.ConnectionClosed:
         pass
     finally:
+        await queue.put(None)
+        await worker
         print("BlueLink browser host disconnected.", flush=True)
 
 
