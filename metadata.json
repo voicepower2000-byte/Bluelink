@@ -1,0 +1,6 @@
+{
+  "name": "BlueLink Remote",
+  "description": "A lightweight, bilingual Arabic/English remote desktop web application foundation with RTL and LTR support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

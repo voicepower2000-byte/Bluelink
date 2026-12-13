@@ -1,0 +1,679 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Keyboard,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  Monitor,
+  MousePointer,
+  MousePointerClick,
+  PhoneOff,
+  Send,
+  Touchpad,
+  X,
+} from 'lucide-react';
+import type { ControlMessage, InputMode, Language } from '../types';
+import { translations } from '../i18n/translations';
+import { formatSessionId } from './HostPanel';
+
+interface RemoteViewerProps {
+  language: Language;
+  partnerId: string;
+  remoteStream: MediaStream | null;
+  inputMode: InputMode;
+  isKeyboardOpen: boolean;
+  isFullscreen: boolean;
+  onToggleInputMode: (mode: InputMode) => void;
+  onToggleKeyboard: () => void;
+  onSetFullscreen: (isFullscreen: boolean) => void;
+  onSendControlMessage: (msg: ControlMessage) => void;
+  onDisconnect: () => void;
+}
+
+const KEYBOARD_ROWS = [
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
+  ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
+  ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
+  ['Z', 'X', 'C', 'V', 'B', 'N', 'M'],
+];
+
+const MOVE_THROTTLE_MS = 20;
+const DOUBLE_TAP_WINDOW_MS = 240;
+const TAP_MOVEMENT_THRESHOLD_PX = 8;
+const DOUBLE_TAP_DISTANCE_PX = 28;
+const TOUCHPAD_SENSITIVITY = 1.5;
+
+function getNormalizedVideoCoords(
+  clientX: number,
+  clientY: number,
+  videoEl: HTMLVideoElement | null,
+): { x: number; y: number } | null {
+  if (!videoEl) return null;
+  const rect = videoEl.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+
+  const videoWidth = videoEl.videoWidth || rect.width;
+  const videoHeight = videoEl.videoHeight || rect.height;
+
+  const containerRatio = rect.width / rect.height;
+  const videoRatio = videoWidth / videoHeight;
+
+  let renderedWidth = rect.width;
+  let renderedHeight = rect.height;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  if (containerRatio > videoRatio) {
+    renderedHeight = rect.height;
+    renderedWidth = rect.height * videoRatio;
+    offsetX = (rect.width - renderedWidth) / 2;
+  } else {
+    renderedWidth = rect.width;
+    renderedHeight = rect.width / videoRatio;
+    offsetY = (rect.height - renderedHeight) / 2;
+  }
+
+  const relX = clientX - rect.left - offsetX;
+  const relY = clientY - rect.top - offsetY;
+
+  if (relX < 0 || relX > renderedWidth || relY < 0 || relY > renderedHeight) {
+    return null;
+  }
+
+  return {
+    x: Math.min(1, Math.max(0, relX / renderedWidth)),
+    y: Math.min(1, Math.max(0, relY / renderedHeight)),
+  };
+}
+
+export function RemoteViewer({
+  language,
+  partnerId,
+  remoteStream,
+  inputMode,
+  isKeyboardOpen,
+  isFullscreen,
+  onToggleInputMode,
+  onToggleKeyboard,
+  onSetFullscreen,
+  onSendControlMessage,
+  onDisconnect,
+}: RemoteViewerProps) {
+  const t = translations[language];
+  const containerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  const [pointerPos, setPointerPos] = useState({ x: 50, y: 50 });
+  const [lastCommandLabel, setLastCommandLabel] = useState<string | null>(null);
+  const [nativeText, setNativeText] = useState('');
+
+  const lastNormalizedRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
+  const isPointerDownRef = useRef(false);
+  const downClientRef = useRef<{ x: number; y: number; time: number }>({
+    x: 0,
+    y: 0,
+    time: 0,
+  });
+  const lastTouchClientRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const pendingDeltaRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const lastFlushTimeRef = useRef<number>(0);
+  const flushTimerRef = useRef<number | null>(null);
+
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const pendingClickTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+
+    if (remoteStream) {
+      videoEl.srcObject = remoteStream;
+      videoEl.play().catch(() => {});
+    } else {
+      videoEl.srcObject = null;
+    }
+  }, [remoteStream]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      onSetFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    };
+  }, [onSetFullscreen]);
+
+  useEffect(() => {
+    return () => {
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+      }
+      if (pendingClickTimerRef.current !== null) {
+        window.clearTimeout(pendingClickTimerRef.current);
+      }
+    };
+  }, []);
+
+  const flushTouchpadDelta = useCallback(() => {
+    flushTimerRef.current = null;
+    const { dx, dy } = pendingDeltaRef.current;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+    pendingDeltaRef.current = { dx: 0, dy: 0 };
+    lastFlushTimeRef.current = performance.now();
+    onSendControlMessage({
+      type: 'mouse_move_rel',
+      dx: Math.round(dx),
+      dy: Math.round(dy),
+    });
+  }, [onSendControlMessage]);
+
+  const handleToggleFullscreen = async () => {
+    if (!containerRef.current) return;
+
+    try {
+      if (!document.fullscreenElement && !isFullscreen) {
+        if (containerRef.current.requestFullscreen) {
+          await containerRef.current.requestFullscreen();
+        }
+        onSetFullscreen(true);
+      } else {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen();
+        }
+        onSetFullscreen(false);
+      }
+    } catch {
+      onSetFullscreen(!isFullscreen);
+    }
+  };
+
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    isPointerDownRef.current = true;
+    downClientRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      time: performance.now(),
+    };
+    lastTouchClientRef.current = { x: e.clientX, y: e.clientY };
+
+    if (inputMode === 'mouse') {
+      const coords = getNormalizedVideoCoords(e.clientX, e.clientY, videoRef.current);
+      if (coords) {
+        lastNormalizedRef.current = coords;
+      }
+    }
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const stageRect = e.currentTarget.getBoundingClientRect();
+    if (stageRect.width > 0 && stageRect.height > 0) {
+      const xPct = Math.min(98, Math.max(2, ((e.clientX - stageRect.left) / stageRect.width) * 100));
+      const yPct = Math.min(98, Math.max(2, ((e.clientY - stageRect.top) / stageRect.height) * 100));
+      setPointerPos({ x: xPct, y: yPct });
+    }
+
+    if (inputMode === 'mouse') {
+      const coords = getNormalizedVideoCoords(e.clientX, e.clientY, videoRef.current);
+      if (!coords) return;
+      lastNormalizedRef.current = coords;
+
+      const now = performance.now();
+      if (
+        (e.pointerType === 'mouse' || isPointerDownRef.current) &&
+        now - lastFlushTimeRef.current >= MOVE_THROTTLE_MS
+      ) {
+        lastFlushTimeRef.current = now;
+        onSendControlMessage({ type: 'mouse_move', x: coords.x, y: coords.y });
+      }
+      return;
+    }
+
+    if (!isPointerDownRef.current) return;
+
+    const rawDx = (e.clientX - lastTouchClientRef.current.x) * TOUCHPAD_SENSITIVITY;
+    const rawDy = (e.clientY - lastTouchClientRef.current.y) * TOUCHPAD_SENSITIVITY;
+    lastTouchClientRef.current = { x: e.clientX, y: e.clientY };
+
+    pendingDeltaRef.current.dx += rawDx;
+    pendingDeltaRef.current.dy += rawDy;
+
+    const now = performance.now();
+    const elapsed = now - lastFlushTimeRef.current;
+    if (elapsed >= MOVE_THROTTLE_MS) {
+      flushTouchpadDelta();
+    } else if (flushTimerRef.current === null) {
+      flushTimerRef.current = window.setTimeout(flushTouchpadDelta, MOVE_THROTTLE_MS - elapsed);
+    }
+  };
+
+  const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isPointerDownRef.current) return;
+    isPointerDownRef.current = false;
+
+    if (inputMode === 'touchpad') {
+      flushTouchpadDelta();
+    }
+
+    const moveDist = Math.hypot(
+      e.clientX - downClientRef.current.x,
+      e.clientY - downClientRef.current.y,
+    );
+    const duration = performance.now() - downClientRef.current.time;
+
+    if (moveDist > TAP_MOVEMENT_THRESHOLD_PX || duration > 400) {
+      return;
+    }
+
+    if (e.button === 2) {
+      const coords =
+        inputMode === 'mouse'
+          ? getNormalizedVideoCoords(e.clientX, e.clientY, videoRef.current)
+          : null;
+      if (inputMode === 'mouse' && !coords) return;
+      onSendControlMessage(
+        coords
+          ? { type: 'mouse_click', button: 'right', x: coords.x, y: coords.y }
+          : { type: 'mouse_click', button: 'right' },
+      );
+      setLastCommandLabel(t.viewer.rightClick);
+      return;
+    }
+
+    const now = performance.now();
+    const prevTap = lastTapRef.current;
+    const isDoubleTap =
+      prevTap !== null &&
+      now - prevTap.time <= DOUBLE_TAP_WINDOW_MS &&
+      Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <= DOUBLE_TAP_DISTANCE_PX;
+
+    if (inputMode === 'mouse') {
+      const coords = getNormalizedVideoCoords(e.clientX, e.clientY, videoRef.current);
+      if (!coords) return;
+      lastNormalizedRef.current = coords;
+
+      if (isDoubleTap) {
+        if (pendingClickTimerRef.current !== null) {
+          window.clearTimeout(pendingClickTimerRef.current);
+          pendingClickTimerRef.current = null;
+        }
+        lastTapRef.current = null;
+        onSendControlMessage({ type: 'mouse_double_click', x: coords.x, y: coords.y });
+      } else {
+        lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
+        pendingClickTimerRef.current = window.setTimeout(() => {
+          pendingClickTimerRef.current = null;
+          onSendControlMessage({
+            type: 'mouse_click',
+            button: 'left',
+            x: coords.x,
+            y: coords.y,
+          });
+        }, DOUBLE_TAP_WINDOW_MS);
+      }
+      return;
+    }
+
+    if (isDoubleTap) {
+      if (pendingClickTimerRef.current !== null) {
+        window.clearTimeout(pendingClickTimerRef.current);
+        pendingClickTimerRef.current = null;
+      }
+      lastTapRef.current = null;
+      onSendControlMessage({ type: 'mouse_double_click' });
+    } else {
+      lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
+      pendingClickTimerRef.current = window.setTimeout(() => {
+        pendingClickTimerRef.current = null;
+        onSendControlMessage({ type: 'mouse_click', button: 'left' });
+      }, DOUBLE_TAP_WINDOW_MS);
+    }
+  };
+
+  const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const deltaY = e.deltaY < 0 ? 120 : -120;
+    onSendControlMessage({ type: 'mouse_scroll', deltaY });
+  };
+
+  const handleRightClickAction = () => {
+    if (inputMode === 'mouse') {
+      const { x, y } = lastNormalizedRef.current;
+      onSendControlMessage({ type: 'mouse_click', button: 'right', x, y });
+    } else {
+      onSendControlMessage({ type: 'mouse_click', button: 'right' });
+    }
+    setLastCommandLabel(t.viewer.rightClick);
+  };
+
+  const handleScrollAction = (direction: 'up' | 'down') => {
+    const deltaY = direction === 'up' ? 240 : -240;
+    onSendControlMessage({ type: 'mouse_scroll', deltaY });
+    setLastCommandLabel(direction === 'up' ? t.viewer.scrollUp : t.viewer.scrollDown);
+  };
+
+  const handleVirtualKeyPress = (displayLabel: string, wireKey: string) => {
+    onSendControlMessage({ type: 'key_press', key: wireKey });
+    setLastCommandLabel(displayLabel);
+  };
+
+  const handleSendNativeText = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = nativeText;
+    if (!trimmed) return;
+    onSendControlMessage({ type: 'text_input', text: trimmed });
+    setLastCommandLabel(trimmed);
+    setNativeText('');
+  };
+
+  const handleNativeInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (nativeText.length === 0) {
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleVirtualKeyPress(t.viewer.virtualKeys.backspace, 'backspace');
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        handleVirtualKeyPress(t.viewer.virtualKeys.enter, 'enter');
+      }
+    }
+  };
+
+  return (
+    <section
+      ref={containerRef}
+      aria-label={t.viewer.stageTitle}
+      className={`flex flex-col bg-[#0F172A] border border-[#1E3A8A]/70 overflow-hidden shadow-lg ${
+        isFullscreen ? 'fixed inset-0 z-50 rounded-none' : 'rounded-2xl'
+      }`}
+    >
+      <div className="bg-[#0F172A] border-b border-slate-800 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-[#1E3A8A] flex items-center justify-center shrink-0">
+            <Monitor className="w-4 h-4 text-sky-300" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs text-slate-400 truncate">
+              {t.viewer.connectedToLabel}
+            </p>
+            <p
+              dir="ltr"
+              className="text-sm font-mono-tabular font-semibold text-white truncate"
+            >
+              {formatSessionId(partnerId)}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label={
+              inputMode === 'mouse'
+                ? t.viewer.inputModeMouse
+                : t.viewer.inputModeTouchpad
+            }
+            className="inline-flex items-center bg-slate-900 border border-slate-700 rounded-xl p-1"
+          >
+            <button
+              type="button"
+              onClick={() => onToggleInputMode('mouse')}
+              className={`min-h-[36px] px-2.5 sm:px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                inputMode === 'mouse'
+                  ? 'bg-[#2563EB] text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <MousePointer className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">{t.viewer.inputModeMouse}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleInputMode('touchpad')}
+              className={`min-h-[36px] px-2.5 sm:px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                inputMode === 'touchpad'
+                  ? 'bg-[#2563EB] text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Touchpad className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">{t.viewer.inputModeTouchpad}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleKeyboard}
+            aria-pressed={isKeyboardOpen}
+            className={`min-h-[44px] px-3 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              isKeyboardOpen
+                ? 'bg-[#2563EB] border-[#3B82F6] text-white'
+                : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
+            }`}
+          >
+            <Keyboard className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="hidden md:inline">{t.viewer.keyboardToggle}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            aria-label={isFullscreen ? t.viewer.fullscreenExit : t.viewer.fullscreenEnter}
+            title={isFullscreen ? t.viewer.fullscreenExit : t.viewer.fullscreenEnter}
+            className="min-h-[44px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {isFullscreen ? (
+              <>
+                <Minimize2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="hidden md:inline">{t.viewer.fullscreenExit}</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="hidden md:inline">{t.viewer.fullscreenEnter}</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onDisconnect}
+            className="min-h-[44px] px-3.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <PhoneOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{t.viewer.disconnect}</span>
+          </button>
+        </div>
+      </div>
+
+      <div
+        onPointerDown={handleStagePointerDown}
+        onPointerMove={handleStagePointerMove}
+        onPointerUp={handleStagePointerUp}
+        onPointerCancel={() => {
+          isPointerDownRef.current = false;
+        }}
+        onContextMenu={(e) => e.preventDefault()}
+        onWheel={handleStageWheel}
+        className={`relative flex-1 bg-black select-none touch-none overflow-hidden flex items-center justify-center ${
+          isFullscreen ? 'min-h-[calc(100vh-140px)]' : 'aspect-video min-h-[280px] sm:min-h-[440px]'
+        } ${inputMode === 'touchpad' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'}`}
+      >
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted
+          className="w-full h-full object-contain bg-black pointer-events-none"
+        />
+
+        {!remoteStream && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#0F172A] px-6 text-center pointer-events-none">
+            <Loader2 className="w-8 h-8 text-[#3B82F6] animate-spin" aria-hidden="true" />
+            <p className="text-sm text-slate-300">{t.viewer.waitingForVideo}</p>
+          </div>
+        )}
+
+        <div className="absolute bottom-3 start-3 z-20 pointer-events-none flex items-center gap-2 rounded-lg bg-[#0F172A]/80 border border-slate-700/80 px-2.5 py-1 text-[11px] text-slate-200 backdrop-blur-sm">
+          <span>{inputMode === 'mouse' ? t.viewer.mouseHint : t.viewer.touchpadHint}</span>
+          {lastCommandLabel && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-tabular text-sky-300 max-w-[120px] truncate">
+                {t.viewer.lastKeyPressed}: {lastCommandLabel}
+              </span>
+            </>
+          )}
+        </div>
+
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          className="absolute bottom-3 end-3 z-30 flex items-center gap-1.5 rounded-xl bg-[#0F172A]/90 border border-slate-700/90 p-1 backdrop-blur-sm shadow-lg"
+        >
+          <button
+            type="button"
+            onClick={handleRightClickAction}
+            aria-label={t.viewer.rightClick}
+            title={t.viewer.rightClick}
+            className="min-h-[38px] px-2.5 rounded-lg bg-slate-800/90 hover:bg-[#1E3A8A] active:bg-[#2563EB] text-xs font-medium text-slate-100 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <MousePointerClick className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
+            <span>{t.viewer.rightClick}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleScrollAction('up')}
+            aria-label={t.viewer.scrollUp}
+            title={t.viewer.scrollUp}
+            className="min-h-[38px] min-w-[38px] rounded-lg bg-slate-800/90 hover:bg-[#1E3A8A] active:bg-[#2563EB] text-slate-100 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+          >
+            <ChevronUp className="w-4 h-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleScrollAction('down')}
+            aria-label={t.viewer.scrollDown}
+            title={t.viewer.scrollDown}
+            className="min-h-[38px] min-w-[38px] rounded-lg bg-slate-800/90 hover:bg-[#1E3A8A] active:bg-[#2563EB] text-slate-100 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+          >
+            <ChevronDown className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div
+          aria-hidden="true"
+          className="absolute z-20 pointer-events-none transition-transform duration-75 ease-out"
+          style={{
+            left: `${pointerPos.x}%`,
+            top: `${pointerPos.y}%`,
+            transform: 'translate(-20%, -20%)',
+          }}
+        >
+          {inputMode === 'touchpad' && (
+            <div className="w-6 h-6 rounded-full border-2 border-[#3B82F6] bg-[#3B82F6]/20" />
+          )}
+        </div>
+      </div>
+
+      {isKeyboardOpen && (
+        <div className="bg-slate-950 border-t border-slate-800 p-3 sm:p-4 space-y-3">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-medium text-slate-300">
+              {t.viewer.keyboardLabel}
+            </span>
+            <button
+              type="button"
+              onClick={onToggleKeyboard}
+              aria-label={t.viewer.keyboardClose}
+              className="min-h-[32px] px-2.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{t.viewer.keyboardClose}</span>
+            </button>
+          </div>
+
+          <form
+            onSubmit={handleSendNativeText}
+            className="max-w-2xl mx-auto flex items-center gap-2"
+          >
+            <input
+              type="text"
+              value={nativeText}
+              onChange={(e) => setNativeText(e.target.value)}
+              onKeyDown={handleNativeInputKeyDown}
+              placeholder={t.viewer.nativeTextPlaceholder}
+              className="flex-1 min-h-[42px] px-3.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/25"
+            />
+            <button
+              type="submit"
+              className="min-h-[42px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-xs sm:text-sm font-semibold text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t.viewer.nativeTextSend}</span>
+            </button>
+          </form>
+
+          <div dir="ltr" className="max-w-2xl mx-auto space-y-1.5">
+            <div className="grid grid-cols-5 gap-1.5">
+              {[
+                { label: t.viewer.virtualKeys.esc, wire: 'escape' },
+                { label: t.viewer.virtualKeys.tab, wire: 'tab' },
+                { label: t.viewer.virtualKeys.ctrl, wire: 'ctrl' },
+                { label: t.viewer.virtualKeys.alt, wire: 'alt' },
+                { label: t.viewer.virtualKeys.backspace, wire: 'backspace' },
+              ].map((item) => (
+                <button
+                  key={item.wire}
+                  type="button"
+                  onClick={() => handleVirtualKeyPress(item.label, item.wire)}
+                  className="min-h-[38px] rounded-lg bg-slate-800 hover:bg-[#1E3A8A] active:bg-[#2563EB] text-xs font-mono-tabular font-medium text-slate-200 transition-colors cursor-pointer"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {KEYBOARD_ROWS.map((row, rowIndex) => (
+              <div key={rowIndex} className="flex justify-center gap-1">
+                {row.map((keyChar) => (
+                  <button
+                    key={keyChar}
+                    type="button"
+                    onClick={() => handleVirtualKeyPress(keyChar, keyChar.toLowerCase())}
+                    className="flex-1 max-w-[44px] min-h-[38px] rounded-lg bg-slate-900 hover:bg-slate-800 active:bg-[#2563EB] border border-slate-800 text-xs sm:text-sm font-mono-tabular font-medium text-white transition-colors cursor-pointer"
+                  >
+                    {keyChar}
+                  </button>
+                ))}
+              </div>
+            ))}
+
+            <div className="flex gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() =>
+                  handleVirtualKeyPress(t.viewer.virtualKeys.space, 'space')
+                }
+                className="flex-[3] min-h-[40px] rounded-lg bg-slate-900 hover:bg-slate-800 active:bg-[#2563EB] border border-slate-800 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+              >
+                {t.viewer.virtualKeys.space}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleVirtualKeyPress(t.viewer.virtualKeys.enter, 'enter')
+                }
+                className="flex-1 min-h-[40px] rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-semibold text-white transition-colors cursor-pointer"
+              >
+                {t.viewer.virtualKeys.enter}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

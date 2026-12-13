@@ -1,0 +1,26 @@
+{
+  "id": "/",
+  "name": "BlueLink Remote",
+  "short_name": "BlueLink",
+  "description": "A lightweight, bilingual Arabic/English peer-to-peer remote desktop application.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#1E3A8A",
+  "background_color": "#0F172A",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
