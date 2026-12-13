@@ -12,6 +12,7 @@ import {
   MousePointerClick,
   PhoneOff,
   RotateCcw,
+  Send,
   Touchpad,
   X,
 } from 'lucide-react';
@@ -118,8 +119,6 @@ export function RemoteViewer({
     offsetTop: number;
   } | null>(null);
 
-  const prevValueRef = useRef<string>('');
-  const isComposingRef = useRef<boolean>(false);
   const isKeyboardOpenRef = useRef<boolean>(isKeyboardOpen);
   isKeyboardOpenRef.current = isKeyboardOpen;
 
@@ -188,8 +187,6 @@ export function RemoteViewer({
 
   useEffect(() => {
     if (!isKeyboardOpen) {
-      prevValueRef.current = '';
-      isComposingRef.current = false;
       setNativeText('');
       setViewportBox(null);
       return;
@@ -287,8 +284,6 @@ export function RemoteViewer({
 
   const closeKeyboard = useCallback(() => {
     nativeInputRef.current?.blur();
-    prevValueRef.current = '';
-    isComposingRef.current = false;
     setNativeText('');
     if (isKeyboardOpenRef.current) {
       isKeyboardOpenRef.current = false;
@@ -568,97 +563,22 @@ export function RemoteViewer({
     }
   };
 
-  const syncLiveTextDiff = useCallback(
-    (nextValue: string) => {
-      const prevValue = prevValueRef.current;
-      if (nextValue === prevValue) return;
-
-      let prefixLen = 0;
-      const minLen = Math.min(prevValue.length, nextValue.length);
-      while (
-        prefixLen < minLen &&
-        prevValue.charCodeAt(prefixLen) === nextValue.charCodeAt(prefixLen)
-      ) {
-        prefixLen += 1;
-      }
-
-      if (prefixLen > 0) {
-        const prevCode = prevValue.charCodeAt(prefixLen - 1);
-        if (prevCode >= 0xd800 && prevCode <= 0xdbff) {
-          prefixLen -= 1;
-        }
-      }
-
-      const deletedCount = Array.from(prevValue.slice(prefixLen)).length;
-      for (let i = 0; i < deletedCount; i += 1) {
-        safeSendControl({ type: 'key_press', key: 'backspace' });
-      }
-
-      const addedText = nextValue.slice(prefixLen);
-      if (addedText.length > 0) {
-        safeSendControl({ type: 'text_input', text: addedText });
-        setLastCommandLabel(addedText);
-      } else if (deletedCount > 0) {
-        setLastCommandLabel(t.viewer.virtualKeys.backspace);
-      }
-
-      prevValueRef.current = nextValue;
-    },
-    [safeSendControl, t.viewer.virtualKeys.backspace],
-  );
-
-  const handleNativeInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const nextValue = e.target.value;
-    setNativeText(nextValue);
-
-    if (!isComposingRef.current) {
-      syncLiveTextDiff(nextValue);
-    }
-  };
-
-  const handleNativeCompositionStart = () => {
-    isComposingRef.current = true;
-  };
-
-  const handleNativeCompositionEnd = (e: React.CompositionEvent<HTMLInputElement>) => {
-    isComposingRef.current = false;
-    const nextValue = e.currentTarget.value;
-    setNativeText(nextValue);
-    syncLiveTextDiff(nextValue);
-  };
-
   const handleNativeInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Backspace' && e.currentTarget.value.length === 0) {
       e.preventDefault();
       safeSendControl({ type: 'key_press', key: 'backspace' });
       setLastCommandLabel(t.viewer.virtualKeys.backspace);
-      return;
-    }
-
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      if (isComposingRef.current) {
-        isComposingRef.current = false;
-      }
-      if (e.currentTarget.value !== prevValueRef.current) {
-        syncLiveTextDiff(e.currentTarget.value);
-      }
-      safeSendControl({ type: 'key_press', key: 'enter' });
-      setLastCommandLabel(t.viewer.virtualKeys.enter);
-      setNativeText('');
-      prevValueRef.current = '';
     }
   };
 
   const handleNativeFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (nativeText !== prevValueRef.current) {
-      syncLiveTextDiff(nativeText);
+    if (nativeText.length > 0) {
+      safeSendControl({ type: 'text_input', text: nativeText });
+      setLastCommandLabel(nativeText);
+      setNativeText('');
     }
-    safeSendControl({ type: 'key_press', key: 'enter' });
-    setLastCommandLabel(t.viewer.virtualKeys.enter);
-    setNativeText('');
-    prevValueRef.current = '';
+    nativeInputRef.current?.focus({ preventScroll: true });
   };
 
   const sectionStyle: React.CSSProperties | undefined =
@@ -974,6 +894,8 @@ export function RemoteViewer({
                 { label: t.viewer.virtualKeys.tab, wire: 'tab' },
                 { label: t.viewer.virtualKeys.ctrl, wire: 'ctrl' },
                 { label: t.viewer.virtualKeys.alt, wire: 'alt' },
+                { label: t.viewer.virtualKeys.backspace, wire: 'backspace' },
+                { label: t.viewer.virtualKeys.enter, wire: 'enter' },
               ].map((item) => (
                 <button
                   key={item.wire}
@@ -1005,21 +927,33 @@ export function RemoteViewer({
             </button>
           </div>
 
-          <form onSubmit={handleNativeFormSubmit}>
+          <form
+            onSubmit={handleNativeFormSubmit}
+            className="flex items-center gap-2"
+          >
             <input
               ref={nativeInputRef}
               type="text"
               value={nativeText}
-              onChange={handleNativeInputChange}
-              onCompositionStart={handleNativeCompositionStart}
-              onCompositionEnd={handleNativeCompositionEnd}
+              onChange={(e) => setNativeText(e.target.value)}
               onKeyDown={handleNativeInputKeyDown}
               autoComplete="off"
               autoCapitalize="none"
-              enterKeyHint="enter"
+              enterKeyHint="send"
               placeholder={t.viewer.nativeTextPlaceholder}
-              className="w-full min-h-[40px] px-3 rounded-lg bg-slate-900 border border-slate-700 text-base sm:text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/25"
+              className="flex-1 min-w-0 min-h-[40px] px-3 rounded-lg bg-slate-900 border border-slate-700 text-base sm:text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/25"
             />
+            <button
+              type="submit"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => e.stopPropagation()}
+              disabled={nativeText.length === 0}
+              aria-label={t.viewer.nativeTextSend}
+              title={t.viewer.nativeTextSend}
+              className="min-h-[40px] min-w-[44px] px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
+            </button>
           </form>
         </div>
       </div>

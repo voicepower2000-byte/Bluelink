@@ -113,32 +113,31 @@ def send_unicode_windows(text: str) -> None:
     if not code_units:
         return
 
-    inputs = (INPUT * (len(code_units) * 2))()
-    idx = 0
-    for unit in code_units:
-        inputs[idx].type = INPUT_KEYBOARD
-        inputs[idx].union.ki = KEYBDINPUT(
+    pair = (INPUT * 2)()
+    total_units = len(code_units)
+    for idx, unit in enumerate(code_units):
+        pair[0].type = INPUT_KEYBOARD
+        pair[0].union.ki = KEYBDINPUT(
             wVk=0,
             wScan=unit,
             dwFlags=KEYEVENTF_UNICODE,
             time=0,
             dwExtraInfo=0,
         )
-        idx += 1
-        inputs[idx].type = INPUT_KEYBOARD
-        inputs[idx].union.ki = KEYBDINPUT(
+        pair[1].type = INPUT_KEYBOARD
+        pair[1].union.ki = KEYBDINPUT(
             wVk=0,
             wScan=unit,
             dwFlags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
             time=0,
             dwExtraInfo=0,
         )
-        idx += 1
-
-    sent = _user32.SendInput(len(inputs), inputs, ctypes.sizeof(INPUT))
-    if sent != len(inputs):
-        err = ctypes.get_last_error()
-        print(f"[WARN] SendInput sent {sent}/{len(inputs)} events (err={err})", flush=True)
+        sent = _user32.SendInput(2, pair, ctypes.sizeof(INPUT))
+        if sent != 2:
+            err = ctypes.get_last_error()
+            print(f"[WARN] SendInput sent {sent}/2 events (err={err})", flush=True)
+        if idx < total_units - 1:
+            time.sleep(0.002)
 
 
 def copy_to_clipboard(text: str) -> bool:
