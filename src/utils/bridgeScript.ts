@@ -91,6 +91,7 @@ def type_text_unicode(text: str) -> None:
         return
 
     if copy_to_clipboard(text):
+        time.sleep(0.03)
         modifier = "command" if platform.system() == "Darwin" else "ctrl"
         pyautogui.hotkey(modifier, "v")
     else:

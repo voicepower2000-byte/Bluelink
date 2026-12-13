@@ -12,7 +12,6 @@ import {
   MousePointerClick,
   PhoneOff,
   RotateCcw,
-  Send,
   Touchpad,
   X,
 } from 'lucide-react';
@@ -34,13 +33,6 @@ interface RemoteViewerProps {
   onSendControlMessage: (msg: ControlMessage) => void;
   onDisconnect: () => void;
 }
-
-const KEYBOARD_ROWS = [
-  ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
-  ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
-  ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
-  ['Z', 'X', 'C', 'V', 'B', 'N', 'M'],
-];
 
 const MOVE_THROTTLE_MS = 20;
 const DOUBLE_TAP_WINDOW_MS = 240;
@@ -115,11 +107,18 @@ export function RemoteViewer({
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const nativeInputRef = useRef<HTMLInputElement>(null);
 
   const [pointerPos, setPointerPos] = useState({ x: 50, y: 50 });
   const [lastCommandLabel, setLastCommandLabel] = useState<string | null>(null);
   const [nativeText, setNativeText] = useState('');
   const [isToolbarCollapsed, setIsToolbarCollapsed] = useState(false);
+
+  const prevValueRef = useRef<string>('');
+  const isComposingRef = useRef<boolean>(false);
+  const isKeyboardOpenRef = useRef<boolean>(isKeyboardOpen);
+  isKeyboardOpenRef.current = isKeyboardOpen;
+  const suppressBlurUntilRef = useRef<number>(0);
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -185,6 +184,14 @@ export function RemoteViewer({
   }, [onSetFullscreen]);
 
   useEffect(() => {
+    if (!isKeyboardOpen) {
+      prevValueRef.current = '';
+      isComposingRef.current = false;
+      setNativeText('');
+    }
+  }, [isKeyboardOpen]);
+
+  useEffect(() => {
     return () => {
       if (flushTimerRef.current !== null) {
         window.clearTimeout(flushTimerRef.current);
@@ -247,7 +254,33 @@ export function RemoteViewer({
     }
   };
 
+  const closeKeyboard = useCallback(() => {
+    nativeInputRef.current?.blur();
+    prevValueRef.current = '';
+    isComposingRef.current = false;
+    setNativeText('');
+    if (isKeyboardOpenRef.current) {
+      isKeyboardOpenRef.current = false;
+      onToggleKeyboard();
+    }
+  }, [onToggleKeyboard]);
+
+  const handleKeyboardToggleClick = () => {
+    if (isKeyboardOpenRef.current) {
+      closeKeyboard();
+    } else {
+      isKeyboardOpenRef.current = true;
+      suppressBlurUntilRef.current = performance.now() + 250;
+      onToggleKeyboard();
+      nativeInputRef.current?.focus({ preventScroll: true });
+    }
+  };
+
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isKeyboardOpenRef.current) {
+      closeKeyboard();
+    }
+
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activePointersRef.current.size >= 2) {
@@ -504,26 +537,115 @@ export function RemoteViewer({
   const handleVirtualKeyPress = (displayLabel: string, wireKey: string) => {
     safeSendControl({ type: 'key_press', key: wireKey });
     setLastCommandLabel(displayLabel);
+    if (isKeyboardOpenRef.current) {
+      nativeInputRef.current?.focus({ preventScroll: true });
+    }
   };
 
-  const handleSendNativeText = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = nativeText;
-    if (!trimmed) return;
-    safeSendControl({ type: 'text_input', text: trimmed });
-    setLastCommandLabel(trimmed);
-    setNativeText('');
+  const syncLiveTextDiff = useCallback(
+    (nextValue: string) => {
+      const prevValue = prevValueRef.current;
+      if (nextValue === prevValue) return;
+
+      let prefixLen = 0;
+      const minLen = Math.min(prevValue.length, nextValue.length);
+      while (
+        prefixLen < minLen &&
+        prevValue.charCodeAt(prefixLen) === nextValue.charCodeAt(prefixLen)
+      ) {
+        prefixLen += 1;
+      }
+
+      if (prefixLen > 0) {
+        const prevCode = prevValue.charCodeAt(prefixLen - 1);
+        if (prevCode >= 0xd800 && prevCode <= 0xdbff) {
+          prefixLen -= 1;
+        }
+      }
+
+      const deletedCount = Array.from(prevValue.slice(prefixLen)).length;
+      for (let i = 0; i < deletedCount; i += 1) {
+        safeSendControl({ type: 'key_press', key: 'backspace' });
+      }
+
+      const addedText = nextValue.slice(prefixLen);
+      if (addedText.length > 0) {
+        safeSendControl({ type: 'text_input', text: addedText });
+        setLastCommandLabel(addedText);
+      } else if (deletedCount > 0) {
+        setLastCommandLabel(t.viewer.virtualKeys.backspace);
+      }
+
+      prevValueRef.current = nextValue;
+    },
+    [safeSendControl, t.viewer.virtualKeys.backspace],
+  );
+
+  const handleNativeInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const nextValue = e.target.value;
+    setNativeText(nextValue);
+
+    if (!isComposingRef.current) {
+      syncLiveTextDiff(nextValue);
+    }
+  };
+
+  const handleNativeCompositionStart = () => {
+    isComposingRef.current = true;
+  };
+
+  const handleNativeCompositionEnd = (e: React.CompositionEvent<HTMLInputElement>) => {
+    isComposingRef.current = false;
+    const nextValue = e.currentTarget.value;
+    setNativeText(nextValue);
+    syncLiveTextDiff(nextValue);
   };
 
   const handleNativeInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (nativeText.length === 0) {
-      if (e.key === 'Backspace') {
-        e.preventDefault();
-        handleVirtualKeyPress(t.viewer.virtualKeys.backspace, 'backspace');
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        handleVirtualKeyPress(t.viewer.virtualKeys.enter, 'enter');
+    if (e.key === 'Backspace' && e.currentTarget.value.length === 0) {
+      e.preventDefault();
+      safeSendControl({ type: 'key_press', key: 'backspace' });
+      setLastCommandLabel(t.viewer.virtualKeys.backspace);
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (isComposingRef.current) {
+        isComposingRef.current = false;
       }
+      if (e.currentTarget.value !== prevValueRef.current) {
+        syncLiveTextDiff(e.currentTarget.value);
+      }
+      safeSendControl({ type: 'key_press', key: 'enter' });
+      setLastCommandLabel(t.viewer.virtualKeys.enter);
+      setNativeText('');
+      prevValueRef.current = '';
+    }
+  };
+
+  const handleNativeFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (nativeText !== prevValueRef.current) {
+      syncLiveTextDiff(nativeText);
+    }
+    safeSendControl({ type: 'key_press', key: 'enter' });
+    setLastCommandLabel(t.viewer.virtualKeys.enter);
+    setNativeText('');
+    prevValueRef.current = '';
+  };
+
+  const handleNativeInputBlur = () => {
+    if (performance.now() < suppressBlurUntilRef.current) {
+      if (isKeyboardOpenRef.current) {
+        window.requestAnimationFrame(() => {
+          nativeInputRef.current?.focus({ preventScroll: true });
+        });
+      }
+      return;
+    }
+    if (isKeyboardOpenRef.current) {
+      closeKeyboard();
     }
   };
 
@@ -613,7 +735,11 @@ export function RemoteViewer({
 
             <button
               type="button"
-              onClick={onToggleKeyboard}
+              onMouseDown={(e) => e.preventDefault()}
+              onPointerDown={() => {
+                suppressBlurUntilRef.current = performance.now() + 250;
+              }}
+              onClick={handleKeyboardToggleClick}
               aria-pressed={isKeyboardOpen}
               className={`min-h-[44px] px-3 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isKeyboardOpen
@@ -647,7 +773,12 @@ export function RemoteViewer({
 
             <button
               type="button"
-              onClick={() => setIsToolbarCollapsed(true)}
+              onClick={() => {
+                if (isKeyboardOpenRef.current) {
+                  closeKeyboard();
+                }
+                setIsToolbarCollapsed(true);
+              }}
               aria-label={t.viewer.collapseToolbar}
               title={t.viewer.collapseToolbar}
               className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -798,112 +929,74 @@ export function RemoteViewer({
         </div>
       </div>
 
-      {!isToolbarCollapsed && isKeyboardOpen && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          onPointerUp={(e) => e.stopPropagation()}
-          onPointerMove={(e) => e.stopPropagation()}
-          onTouchStart={(e) => e.stopPropagation()}
-          className={`${
-            isFullscreen ? 'fixed' : 'absolute'
-          } bottom-0 inset-x-0 z-40 max-h-[min(60vh,100%)] overflow-y-auto bg-slate-950/95 backdrop-blur-md border-t border-slate-700 px-3 sm:px-4 pb-3 sm:pb-4 space-y-3 shadow-2xl`}
-        >
-          <div className="sticky top-0 z-10 bg-slate-950/95 pt-3 sm:pt-4 pb-2 space-y-2.5">
-            <div className="flex items-center justify-between px-1">
-              <span className="text-xs font-medium text-slate-300">
-                {t.viewer.keyboardLabel}
-              </span>
-              <button
-                type="button"
-                onClick={onToggleKeyboard}
-                aria-label={t.viewer.keyboardClose}
-                className="min-h-[32px] px-2.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{t.viewer.keyboardClose}</span>
-              </button>
-            </div>
-
-            <form
-              onSubmit={handleSendNativeText}
-              className="max-w-2xl mx-auto flex items-center gap-2"
-            >
-              <input
-                type="text"
-                value={nativeText}
-                onChange={(e) => setNativeText(e.target.value)}
-                onKeyDown={handleNativeInputKeyDown}
-                placeholder={t.viewer.nativeTextPlaceholder}
-                className="flex-1 min-h-[42px] px-3.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/25"
-              />
-              <button
-                type="submit"
-                className="min-h-[42px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-xs sm:text-sm font-semibold text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{t.viewer.nativeTextSend}</span>
-              </button>
-            </form>
-          </div>
-
-          <div dir="ltr" className="max-w-2xl mx-auto space-y-1.5">
-            <div className="grid grid-cols-5 gap-1.5">
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerUp={(e) => e.stopPropagation()}
+        onPointerMove={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        className={
+          !isToolbarCollapsed && isKeyboardOpen
+            ? `${
+                isFullscreen ? 'fixed' : 'absolute'
+              } bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-slate-700 px-3 sm:px-4 py-2.5 shadow-2xl`
+            : 'opacity-0 w-px h-px overflow-hidden absolute bottom-0 start-0 -z-10'
+        }
+      >
+        <div className="max-w-2xl mx-auto space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div dir="ltr" className="flex items-center gap-1.5 flex-wrap">
               {[
                 { label: t.viewer.virtualKeys.esc, wire: 'escape' },
                 { label: t.viewer.virtualKeys.tab, wire: 'tab' },
                 { label: t.viewer.virtualKeys.ctrl, wire: 'ctrl' },
                 { label: t.viewer.virtualKeys.alt, wire: 'alt' },
-                { label: t.viewer.virtualKeys.backspace, wire: 'backspace' },
               ].map((item) => (
                 <button
                   key={item.wire}
                   type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onPointerDown={() => {
+                    suppressBlurUntilRef.current = performance.now() + 250;
+                  }}
                   onClick={() => handleVirtualKeyPress(item.label, item.wire)}
-                  className="min-h-[38px] rounded-lg bg-slate-800 hover:bg-[#1E3A8A] active:bg-[#2563EB] text-xs font-mono-tabular font-medium text-slate-200 transition-colors cursor-pointer"
+                  className="min-h-[34px] px-2.5 rounded-lg bg-slate-800 hover:bg-[#1E3A8A] active:bg-[#2563EB] border border-slate-700 text-xs font-mono-tabular font-medium text-slate-200 transition-colors cursor-pointer"
                 >
                   {item.label}
                 </button>
               ))}
             </div>
 
-            {KEYBOARD_ROWS.map((row, rowIndex) => (
-              <div key={rowIndex} className="flex justify-center gap-1">
-                {row.map((keyChar) => (
-                  <button
-                    key={keyChar}
-                    type="button"
-                    onClick={() => handleVirtualKeyPress(keyChar, keyChar.toLowerCase())}
-                    className="flex-1 max-w-[44px] min-h-[38px] rounded-lg bg-slate-900 hover:bg-slate-800 active:bg-[#2563EB] border border-slate-800 text-xs sm:text-sm font-mono-tabular font-medium text-white transition-colors cursor-pointer"
-                  >
-                    {keyChar}
-                  </button>
-                ))}
-              </div>
-            ))}
-
-            <div className="flex gap-1.5 pt-0.5">
-              <button
-                type="button"
-                onClick={() =>
-                  handleVirtualKeyPress(t.viewer.virtualKeys.space, 'space')
-                }
-                className="flex-[3] min-h-[40px] rounded-lg bg-slate-900 hover:bg-slate-800 active:bg-[#2563EB] border border-slate-800 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
-              >
-                {t.viewer.virtualKeys.space}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  handleVirtualKeyPress(t.viewer.virtualKeys.enter, 'enter')
-                }
-                className="flex-1 min-h-[40px] rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-semibold text-white transition-colors cursor-pointer"
-              >
-                {t.viewer.virtualKeys.enter}
-              </button>
-            </div>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={closeKeyboard}
+              aria-label={t.viewer.keyboardClose}
+              className="min-h-[34px] px-2.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-800 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{t.viewer.keyboardClose}</span>
+            </button>
           </div>
+
+          <form onSubmit={handleNativeFormSubmit}>
+            <input
+              ref={nativeInputRef}
+              type="text"
+              value={nativeText}
+              onChange={handleNativeInputChange}
+              onCompositionStart={handleNativeCompositionStart}
+              onCompositionEnd={handleNativeCompositionEnd}
+              onKeyDown={handleNativeInputKeyDown}
+              onBlur={handleNativeInputBlur}
+              autoComplete="off"
+              autoCapitalize="none"
+              enterKeyHint="enter"
+              placeholder={t.viewer.nativeTextPlaceholder}
+              className="w-full min-h-[40px] px-3 rounded-lg bg-slate-900 border border-slate-700 text-base sm:text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/25"
+            />
+          </form>
         </div>
-      )}
+      </div>
     </section>
   );
 }
