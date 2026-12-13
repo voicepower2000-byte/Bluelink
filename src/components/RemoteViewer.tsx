@@ -532,7 +532,7 @@ export function RemoteViewer({
       ref={containerRef}
       aria-label={t.viewer.stageTitle}
       className={`flex flex-col bg-[#0F172A] border border-[#1E3A8A]/70 overflow-hidden shadow-lg ${
-        isFullscreen ? 'fixed inset-0 z-50 rounded-none' : 'rounded-2xl'
+        isFullscreen ? 'fixed inset-0 z-50 rounded-none' : 'relative rounded-2xl'
       }`}
     >
       {!isToolbarCollapsed && (
@@ -677,10 +677,10 @@ export function RemoteViewer({
         onWheel={handleStageWheel}
         className={`relative flex-1 bg-black select-none touch-none overflow-hidden flex items-center justify-center ${
           isFullscreen
-            ? isToolbarCollapsed
-              ? 'min-h-screen'
-              : 'min-h-[calc(100vh-140px)]'
-            : 'aspect-video min-h-[280px] sm:min-h-[440px]'
+            ? 'min-h-0'
+            : isKeyboardOpen
+              ? 'aspect-video min-h-[340px] sm:min-h-[440px]'
+              : 'aspect-video min-h-[280px] sm:min-h-[440px]'
         } ${inputMode === 'touchpad' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'}`}
       >
         <div
@@ -799,42 +799,52 @@ export function RemoteViewer({
       </div>
 
       {!isToolbarCollapsed && isKeyboardOpen && (
-        <div className="bg-slate-950 border-t border-slate-800 p-3 sm:p-4 space-y-3">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-xs font-medium text-slate-300">
-              {t.viewer.keyboardLabel}
-            </span>
-            <button
-              type="button"
-              onClick={onToggleKeyboard}
-              aria-label={t.viewer.keyboardClose}
-              className="min-h-[32px] px-2.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{t.viewer.keyboardClose}</span>
-            </button>
-          </div>
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onPointerMove={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className={`${
+            isFullscreen ? 'fixed' : 'absolute'
+          } bottom-0 inset-x-0 z-40 max-h-[min(60vh,100%)] overflow-y-auto bg-slate-950/95 backdrop-blur-md border-t border-slate-700 px-3 sm:px-4 pb-3 sm:pb-4 space-y-3 shadow-2xl`}
+        >
+          <div className="sticky top-0 z-10 bg-slate-950/95 pt-3 sm:pt-4 pb-2 space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-medium text-slate-300">
+                {t.viewer.keyboardLabel}
+              </span>
+              <button
+                type="button"
+                onClick={onToggleKeyboard}
+                aria-label={t.viewer.keyboardClose}
+                className="min-h-[32px] px-2.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{t.viewer.keyboardClose}</span>
+              </button>
+            </div>
 
-          <form
-            onSubmit={handleSendNativeText}
-            className="max-w-2xl mx-auto flex items-center gap-2"
-          >
-            <input
-              type="text"
-              value={nativeText}
-              onChange={(e) => setNativeText(e.target.value)}
-              onKeyDown={handleNativeInputKeyDown}
-              placeholder={t.viewer.nativeTextPlaceholder}
-              className="flex-1 min-h-[42px] px-3.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/25"
-            />
-            <button
-              type="submit"
-              className="min-h-[42px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-xs sm:text-sm font-semibold text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            <form
+              onSubmit={handleSendNativeText}
+              className="max-w-2xl mx-auto flex items-center gap-2"
             >
-              <Send className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{t.viewer.nativeTextSend}</span>
-            </button>
-          </form>
+              <input
+                type="text"
+                value={nativeText}
+                onChange={(e) => setNativeText(e.target.value)}
+                onKeyDown={handleNativeInputKeyDown}
+                placeholder={t.viewer.nativeTextPlaceholder}
+                className="flex-1 min-h-[42px] px-3.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/25"
+              />
+              <button
+                type="submit"
+                className="min-h-[42px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-xs sm:text-sm font-semibold text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{t.viewer.nativeTextSend}</span>
+              </button>
+            </form>
+          </div>
 
           <div dir="ltr" className="max-w-2xl mx-auto space-y-1.5">
             <div className="grid grid-cols-5 gap-1.5">
