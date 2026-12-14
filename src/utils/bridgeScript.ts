@@ -143,6 +143,14 @@ def send_unicode_windows(text: str) -> None:
 def copy_to_clipboard(text: str) -> bool:
     system = platform.system()
     try:
+        import pyperclip
+
+        pyperclip.copy(text)
+        return True
+    except Exception:
+        pass
+
+    try:
         import tkinter as tk
 
         root = tk.Tk()
@@ -156,6 +164,9 @@ def copy_to_clipboard(text: str) -> bool:
         pass
 
     try:
+        if system == "Windows":
+            subprocess.run(["clip"], input=text.encode("utf-16le"), check=True)
+            return True
         if system == "Darwin":
             subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=True)
             return True
@@ -173,19 +184,18 @@ def copy_to_clipboard(text: str) -> bool:
 def type_text_unicode(text: str) -> None:
     if not text:
         return
-    if _IS_WINDOWS:
-        send_unicode_windows(text)
-        return
-    if text.isascii():
-        pyautogui.write(text, interval=0.01)
-        return
-
     if copy_to_clipboard(text):
-        time.sleep(0.03)
+        time.sleep(0.05)
         modifier = "command" if platform.system() == "Darwin" else "ctrl"
         pyautogui.hotkey(modifier, "v")
+        print(f"[EXEC] text_input pasted ({len(text)} chars)", flush=True)
+        return
+
+    if _IS_WINDOWS:
+        send_unicode_windows(text)
     else:
         pyautogui.write(text, interval=0.01)
+    print(f"[EXEC] text_input fallback ({len(text)} chars)", flush=True)
 
 
 def handle_control_message(msg: dict) -> None:
@@ -247,7 +257,6 @@ def handle_control_message(msg: dict) -> None:
     elif msg_type == "text_input":
         text = str(msg.get("text", ""))
         type_text_unicode(text)
-        print(f"[EXEC] text_input ({len(text)} chars)", flush=True)
 
 
 async def control_worker(queue: asyncio.Queue) -> None:

@@ -114,6 +114,8 @@ export function RemoteViewer({
 
   const [pointerPos, setPointerPos] = useState({ x: 50, y: 50 });
   const [nativeText, setNativeText] = useState('');
+  const nativeTextRef = useRef('');
+  nativeTextRef.current = nativeText;
   const [isToolbarCollapsed, setIsToolbarCollapsed] = useState(false);
   const [isQuickActionsCollapsed, setIsQuickActionsCollapsed] = useState(false);
   const [viewportBox, setViewportBox] = useState<{
@@ -568,13 +570,19 @@ export function RemoteViewer({
     }
   };
 
-  const handleNativeFormSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (nativeText.length > 0) {
-      safeSendControl({ type: 'text_input', text: nativeText });
+  const handleSendBatch = () => {
+    const textToSend = nativeTextRef.current;
+    if (textToSend.length > 0) {
+      nativeTextRef.current = '';
       setNativeText('');
+      safeSendControl({ type: 'text_input', text: textToSend });
     }
     nativeInputRef.current?.focus({ preventScroll: true });
+  };
+
+  const handleNativeFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    handleSendBatch();
   };
 
   const sectionStyle: React.CSSProperties | undefined =
@@ -811,9 +819,12 @@ export function RemoteViewer({
               className="flex-1 min-w-0 min-h-[36px] px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-base sm:text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/25"
             />
             <button
-              type="submit"
+              type="button"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleSendBatch();
+              }}
               disabled={nativeText.length === 0}
               aria-label={t.viewer.nativeTextSend}
               title={t.viewer.nativeTextSend}
